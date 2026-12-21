@@ -652,7 +652,8 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
             body_lines = [
                 f"Timestamp: {ts_local}",
                 f"Peer IP: {peer_ip}",
-                f"Port: {peer_port}",
+                f"Source port: {peer_port}",
+                f"Local destination port: {local_port}",
                 f"rDNS: {rdns or '-'}",
                 f"Country: {country_line or '-'}",
             ]
