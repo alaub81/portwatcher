@@ -36,7 +36,7 @@ def compose_parity():
     """Resolve templates with dummy credentials, never the operator's env files."""
     with tempfile.TemporaryDirectory(prefix="portwatcher-compose-") as temporary:
         directory = Path(temporary)
-        for name in ("compose.yml", "compose.dev.yml"):
+        for name in ("compose.yml", "compose.dev.yml", "compose.automation.yml"):
             shutil.copyfile(ROOT / name, directory / name)
         for name in (".env", "portwatcher.env", "geoipupdate.env"):
             shutil.copyfile(ROOT / (name + ".example"), directory / name)
@@ -45,46 +45,84 @@ def compose_parity():
             for key, value in os.environ.items()
             if not key.startswith(("PW_", "COMPOSE_", "GEOIPUPDATE_"))
         }
+
+        def resolve(files, settings, overrides=None):
+            (directory / ".env").write_text(
+                "COMPOSE_FILE=" + os.pathsep.join(files) + "\n" + settings
+            )
+            result = subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "--project-directory",
+                    temporary,
+                    "config",
+                    "--format",
+                    "json",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=environment | (overrides or {}),
+                timeout=30,
+            )
+            return json.loads(result.stdout)
+
         for port, override in ((5555, None), (1444, None), (1417, None), (5555, "15555")):
-            (directory / ".env").write_text(f"PW_PORT={port}\nPW_TZ=Europe/Berlin\n")
-            env = dict(environment)
-            if override:
-                env["PW_PORT"] = override
-            resolved = []
-            for name in ("compose.yml", "compose.dev.yml"):
-                result = subprocess.run(
-                    [
-                        "docker",
-                        "compose",
-                        "--project-directory",
-                        temporary,
-                        "-f",
-                        str(directory / name),
-                        "config",
-                        "--format",
-                        "json",
-                    ],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    timeout=30,
-                )
-                configuration = json.loads(result.stdout)
-                app = configuration["services"]["portwatcher"]
-                expected_port = int(override or port)
-                if (
-                    int(app["environment"]["PW_PORT"]) != expected_port
-                    or app["ports"][0]["target"] != expected_port
-                    or int(app["ports"][0]["published"]) != expected_port
-                ):
-                    raise RuntimeError(f"Listener/published port mismatch in {name}")
-                app.pop("image")
-                app.pop("build", None)
-                resolved.append(configuration)
-            if resolved[0] != resolved[1]:
-                raise RuntimeError("Published and development Compose runtime settings differ")
-    print("PASS Compose runtime parity, custom ports and shell override", flush=True)
+            for automation in (False, True):
+                resolved = []
+                for development in (False, True):
+                    files = ["compose.yml"]
+                    if development:
+                        files.append("compose.dev.yml")
+                    if automation:
+                        files.append("compose.automation.yml")
+                    configuration = resolve(
+                        files,
+                        f"PW_PORT={port}\nPW_TZ=Europe/Berlin\n",
+                        {"PW_PORT": override} if override else None,
+                    )
+                    app = configuration["services"]["portwatcher"]
+                    expected_port = int(override or port)
+                    assert int(app["environment"]["PW_PORT"]) == expected_port
+                    assert app["ports"][0]["target"] == expected_port
+                    assert int(app["ports"][0]["published"]) == expected_port
+                    assert "COMPOSE_FILE" not in app["environment"]
+                    assert app["volumes"][0]["read_only"] is True
+                    for service in configuration["services"].values():
+                        assert service["healthcheck"]["interval"] == "5m0s"
+                        assert service["healthcheck"]["start_interval"] == "5s"
+                        assert service["logging"]["options"] == {"max-size": "10m", "max-file": "3"}
+                        labels = service.get("labels", {})
+                        assert labels.get("autoheal") == ("true" if automation else None)
+                        assert labels.get("com.centurylinklabs.watchtower.enable") == (
+                            "true" if automation else None
+                        )
+                    assert app["healthcheck"]["start_period"] == "1m0s"
+                    app.pop("image")
+                    app.pop("build", None)
+                    app.pop("pull_policy", None)
+                    resolved.append(configuration)
+                if resolved[0] != resolved[1]:
+                    raise RuntimeError("Published and development Compose runtime settings differ")
+        configuration = resolve(
+            ["compose.yml", "compose.automation.yml"],
+            "PW_HEALTH_INTERVAL=10m\nPW_HEALTH_START_INTERVAL=2s\n"
+            "PW_HEALTH_START_PERIOD=90s\nPW_GEOIP_HEALTH_START_PERIOD=45s\n"
+            "PW_LOG_MAX_SIZE=2m\nPW_LOG_MAX_FILE=2\n"
+            "PW_WATCHTOWER_ENABLE=false\nPW_AUTOHEAL_ENABLE=false\n",
+        )
+        for service in configuration["services"].values():
+            assert service["healthcheck"]["interval"] == "10m0s"
+            assert service["healthcheck"]["start_interval"] == "2s"
+            assert service["logging"]["options"] == {"max-size": "2m", "max-file": "2"}
+            assert set(service["labels"].values()) == {"false"}
+        services = configuration["services"]
+        assert services["portwatcher"]["healthcheck"]["start_period"] == "1m30s"
+        assert services["geoipupdate"]["healthcheck"]["start_period"] == "45s"
+    print(
+        "PASS Compose overlays, runtime parity, tuning, custom ports and shell override", flush=True
+    )
 
 
 CLIENT = """

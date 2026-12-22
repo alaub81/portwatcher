@@ -6,6 +6,32 @@ reads `.env` for interpolation and supplies `PW_PORT`/`PW_TZ` explicitly so the
 published port and application agree, including shell overrides.
 `portwatcher.env` configures the app; `geoipupdate.env` configures downloads.
 
+## Compose settings
+
+`.env` supplies Compose interpolation; it is no longer passed wholesale to the
+application container. Keep application settings in `portwatcher.env`;
+`PW_PORT` and `PW_TZ` are passed explicitly by Compose.
+
+| Variable | Compose default | Meaning |
+| --- | --- | --- |
+| `COMPOSE_FILE` | Example: `compose.yml` | Base file and optional overlays, separated by `:` on Linux/macOS or `;` on Windows. Explicit `-f` flags take precedence. |
+| `PW_HEALTH_INTERVAL` | `5m` | Steady-state healthcheck interval for both services. |
+| `PW_HEALTH_START_INTERVAL` | `5s` | Probe interval during startup grace periods. Requires Engine/Compose support for `start_interval`. |
+| `PW_HEALTH_START_PERIOD` | `60s` | Portwatcher startup grace period. |
+| `PW_GEOIP_HEALTH_START_PERIOD` | `30s` | GeoIP startup grace period. |
+| `PW_LOG_MAX_SIZE` | `10m` | Per-file Docker json-file rotation size for both services. |
+| `PW_LOG_MAX_FILE` | `3` | Maximum retained log files per service; positive integer as a string. |
+| `PW_WATCHTOWER_ENABLE` | `true` | Watchtower label, only with `compose.automation.yml`. |
+| `PW_AUTOHEAL_ENABLE` | `true` | Autoheal label, only with `compose.automation.yml`. |
+
+Use `compose.yml:compose.dev.yml` for a local build and append
+`:compose.automation.yml` for external automation labels. The automation overlay
+starts no controllers. Set its label values to `true` or `false`. The base stack
+has no automation labels. Do not select `compose.dev.yml` alone.
+Healthcheck timeouts remain five seconds with three retries. Longer intervals
+reduce probe overhead but delay unhealthy detection. Log rotation bounds retained
+logs while continuing to write incoming log messages to disk.
+
 ## Parsing and credentials
 
 Use one `KEY=value` assignment per line with comments on separate lines.

@@ -1,7 +1,15 @@
+# Base stack; optional overlays are selected with COMPOSE_FILE in .env.
+x-service-logging: &service-logging
+  driver: json-file
+  options:
+    max-size: "${PW_LOG_MAX_SIZE:-10m}"
+    max-file: "${PW_LOG_MAX_FILE:-3}"
+
 services:
   geoipupdate:
     image: ghcr.io/maxmind/geoipupdate:latest
     restart: unless-stopped
+    logging: *service-logging
     env_file:
       - geoipupdate.env
     environment:
@@ -10,17 +18,18 @@ services:
       - geoip-db:/usr/share/GeoIP
     healthcheck:
       test: ["CMD", "sh", "-c", "test -f /usr/share/GeoIP/GeoLite2-City.mmdb -a -f /usr/share/GeoIP/GeoLite2-ASN.mmdb"]
-      interval: 1m
+      interval: ${PW_HEALTH_INTERVAL:-5m}
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: ${PW_GEOIP_HEALTH_START_PERIOD:-30s}
+      start_interval: ${PW_HEALTH_START_INTERVAL:-5s}
 
   portwatcher:
     image: ghcr.io/alaub81/portwatcher:latest
     restart: unless-stopped
+    logging: *service-logging
     env_file:
       - portwatcher.env
-      - .env
     environment:
       TZ: ${PW_TZ:-Europe/Berlin}
       # Prevent bytecode writes on the read-only filesystem.
@@ -30,7 +39,7 @@ services:
     ports:
       - "${PW_PORT:-5555}:${PW_PORT:-5555}/tcp"
     volumes:
-      - geoip-db:/usr/share/GeoIP
+      - geoip-db:/usr/share/GeoIP:ro
     user: "10001:10001"
     read_only: true
     tmpfs:
@@ -46,13 +55,11 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/bin/sh", "/app/healthcheck.sh"]
-      interval: 30s
+      interval: ${PW_HEALTH_INTERVAL:-5m}
       timeout: 5s
       retries: 3
-    logging:
-      options:
-        max-size: "10m"
-        max-file: "3"
+      start_period: ${PW_HEALTH_START_PERIOD:-60s}
+      start_interval: ${PW_HEALTH_START_INTERVAL:-5s}
 
 volumes:
   geoip-db:

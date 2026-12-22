@@ -22,7 +22,7 @@ COPY --chown=app:app healthcheck.sh /app/healthcheck.sh
 RUN chmod +x /app/*.sh
 
 EXPOSE 5555/tcp
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/bin/sh", "/app/healthcheck.sh"]
+HEALTHCHECK --interval=5m --timeout=5s --retries=3 --start-period=60s --start-interval=5s CMD ["/bin/sh", "/app/healthcheck.sh"]
 
 USER 10001:10001
 ENTRYPOINT ["/app/entrypoint.sh"]

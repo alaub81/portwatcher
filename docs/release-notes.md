@@ -1,6 +1,9 @@
 When upgrading from a checkout using the previous repository layout:
 
-- Compose files are now `compose.yml` and the standalone `compose.dev.yml`.
+- Compose uses `compose.yml` plus the optional `compose.dev.yml` build overlay.
+  Replace `-f compose.dev.yml` with `-f compose.yml -f compose.dev.yml`, or set
+  `COMPOSE_FILE=compose.yml:compose.dev.yml` in `.env`. The optional
+  `compose.automation.yml` adds external Watchtower/Autoheal labels.
   Update explicit `-f` arguments, scripts and service units. Keep the existing
   checkout directory/Compose project name to preserve `geoip-db`.
 - Keep existing env files and credentials; do not overwrite them with examples.
@@ -16,3 +19,9 @@ When upgrading from a checkout using the previous repository layout:
 - Manual release automation now accepts `release_tag` and `refresh` instead of
   `rebuild_tags`/`num_tags`. Releases and refreshs require successful default-branch
   CI for the exact selected commit. Historical tags without that evidence are blocked.
+
+Compose now defaults to five-minute healthchecks with fast startup probes and
+rotates logs for both services. The application mounts GeoIP databases read-only.
+Merge the new optional tuning variables from `.env.example` into existing `.env`
+files as needed. Move any application settings other than `PW_PORT`/`PW_TZ` from
+`.env` to `portwatcher.env`; `.env` is now used only for Compose interpolation.

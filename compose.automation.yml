@@ -1,0 +1,11 @@
+# Opt-in labels for existing external Watchtower and Autoheal services.
+# This overlay does not start either service or mount the Docker socket.
+x-automation-labels: &automation-labels
+  com.centurylinklabs.watchtower.enable: "${PW_WATCHTOWER_ENABLE:-true}"
+  autoheal: "${PW_AUTOHEAL_ENABLE:-true}"
+
+services:
+  geoipupdate:
+    labels: *automation-labels
+  portwatcher:
+    labels: *automation-labels

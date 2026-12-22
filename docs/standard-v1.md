@@ -22,10 +22,11 @@ external linters. See [Development and checks](development.md) for setup and
 
 ## Configuration and operation
 
-`compose.yml` runs published images. `compose.dev.yml` is a complete standalone
-configuration for a local build, not an override. Runtime settings are equivalent
-apart from image/build selection. Both use the same `geoip-db` volume and service
-names. Do not run them concurrently on the same host port.
+`compose.yml` runs published images. `compose.dev.yml` is a local-build overlay
+on that base. `compose.automation.yml` optionally adds labels for external
+Watchtower/Autoheal services. Select files with `COMPOSE_FILE` in `.env` or explicit
+`-f` arguments. All combinations retain the same `geoip-db` volume and service names.
+See [Compose settings](configuration.md#compose-settings) for resource tuning.
 
 - `.env` owns `PW_PORT` and `PW_TZ`. The consistent default port is 5555 and the
   default timezone is Europe/Berlin. Compose explicitly supplies both application

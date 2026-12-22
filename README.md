@@ -44,7 +44,8 @@ cp geoipupdate.env.example geoipupdate.env
 chmod 600 .env portwatcher.env geoipupdate.env
 ```
 
-Edit `.env` to select the port/timezone (defaults: `5555`, `Europe/Berlin`). In
+Edit `.env` to select the port/timezone (defaults: `5555`, `Europe/Berlin`),
+healthcheck/log settings and optional Compose overlays. In
 `geoipupdate.env`, replace the MaxMind account and license-key placeholders; keep
 both `GeoLite2-City` and `GeoLite2-ASN` editions so the example healthcheck can pass.
 The sidecar stores them in the named `geoip-db` volume, mounted at `/usr/share/GeoIP`.
@@ -99,14 +100,15 @@ and keep your current env files/project name instead of copying examples over th
 
 ## Build and run locally
 
-From the checkout root, reuse the three configured env files above. The
-standalone `compose.dev.yml` builds the same application with the same runtime
-settings; it is not an override to combine with `compose.yml`.
+From the checkout root, reuse the three configured env files above. Set
+`COMPOSE_FILE=compose.yml:compose.dev.yml` in `.env` to build locally with the
+base stack settings, then run `docker compose up -d --build`. Alternatively,
+select both files explicitly:
 
 ```bash
-docker compose -f compose.dev.yml up -d --build
-docker compose -f compose.dev.yml ps
-docker compose -f compose.dev.yml logs --tail 50 portwatcher
+docker compose -f compose.yml -f compose.dev.yml up -d --build
+docker compose -f compose.yml -f compose.dev.yml ps
+docker compose -f compose.yml -f compose.dev.yml logs --tail 50 portwatcher
 ```
 
 Expect the same healthy services and listening log as the published-image path.
@@ -121,6 +123,43 @@ The Dockerfile uses `python:3.14-slim`, installs GeoIP support with pip from
 `resources/portwatcher/requirements.txt`, and builds only from
 `resources/portwatcher/`. Repository tooling and operator configuration stay outside
 that image context. Historical root-level builds have an explicitly tested release fallback.
+
+## Compose overlays and resource use
+
+The base stack probes both services every five minutes, with probes every five
+seconds during startup (30 seconds for GeoIP, 60 seconds for Portwatcher).
+This reduces steady-state probe frequency from 120 to 12 per hour for Portwatcher
+and from 60 to 12 for GeoIP. Three failed probes can take roughly 15 minutes to
+mark a running container unhealthy. Startup grace periods do not cap database
+download time. Use Docker Engine and Compose versions that support
+`healthcheck.start_interval`.
+
+Both services rotate Docker `json-file` logs at 10 MB with three files each.
+Rotation bounds retained logs; it does not eliminate disk writes. Portwatcher
+keeps its read-only root filesystem, RAM-backed `/tmp`, unprivileged user and
+restricted capabilities; its GeoIP volume is now mounted read-only too.
+The updater retains write access and checks for database updates every 24 hours
+as configured in `geoipupdate.env`.
+
+Select optional overlays using one `COMPOSE_FILE` assignment in `.env`:
+
+| Setup | `COMPOSE_FILE` value (Linux/macOS) |
+| --- | --- |
+| Published images | `compose.yml` |
+| Local build | `compose.yml:compose.dev.yml` |
+| External automation labels | `compose.yml:compose.automation.yml` |
+| Local build with labels | `compose.yml:compose.dev.yml:compose.automation.yml` |
+
+On Windows, use semicolons as the separator. Explicit `-f` options override this
+selection. After editing `.env`, use `docker compose config --quiet` to validate
+and `docker compose up -d` to apply changes (add `--build` for local builds).
+Keep the same project name to reuse the existing database volume.
+
+The automation overlay adds Watchtower and Autoheal labels to both services.
+It requires your existing external controllers; it does not start them.
+`PW_WATCHTOWER_ENABLE` and `PW_AUTOHEAL_ENABLE` independently control the labels.
+A Docker healthcheck alone does not restart unhealthy containers.
+See [Compose configuration](docs/configuration.md#compose-settings) for tuning.
 
 ## Advanced use
 
