@@ -120,7 +120,6 @@
       ],
       "matchPackageNames": [
         "python",
-        "ghcr.io/maxmind/geoipupdate",
         "registry"
       ],
       "pinDigests": true
@@ -166,6 +165,16 @@
       ],
       "automerge": false,
       "groupName": null
+    },
+    {
+      "description": "Keep GeoIP updater on readable Docker tags, including latest, without digest pins",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/maxmind/geoipupdate"
+      ],
+      "pinDigests": false
     }
   ]
 }

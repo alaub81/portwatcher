@@ -40,8 +40,10 @@ configuration does not retroactively close or deduplicate them.
 
 The repository's own `ghcr.io/alaub81/portwatcher` Compose reference is excluded:
 it follows this repository's release process, not a bot-generated self-update.
-Python, GeoIP updater and integration-registry image digests can be pinned by
-Renovate. Digest/major/runtime changes remain reviewable PRs. Ubuntu runner updates
+Python and integration-registry image digests can be pinned by Renovate.
+The GeoIP updater deliberately stays on the readable `latest` tag in both Compose
+files; Renovate must not pin its digest. An operator may select a readable version
+tag instead. Digest/major/runtime changes remain reviewable PRs. Ubuntu runner updates
 are constrained to the current 24.04 profile until the pinned Actionlint and CI
 compatibility are reviewed. Supercronic is not used by Portwatcher, so it needs
 no artificial dependency rule here.
