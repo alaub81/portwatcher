@@ -1,320 +1,222 @@
-name: Release (build & push)
+name: Release
 
-'on':
+on:
   push:
-    tags:
-      - 'v*.*.*'            # SemVer-Tags
+    tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
-      rebuild_tags:
-        description: 'Rebuild last N tags'
+      release_tag:
+        description: 'Existing stable tag to release/retry; empty selects the latest stable refresh'
+        type: string
         required: false
-        default: false
+      refresh:
+        description: 'Force a package refresh for the selected tag instead of reusing verified images'
         type: boolean
-      num_tags:
-        description: 'How many recent tags to rebuild'
-        required: false
-        default: 1
-        type: number
+        default: false
   schedule:
-    - cron: '0 1 * * 2'     # Dienstag 01:00 UTC
+    - cron: '0 1 * * 2' # Refresh only the numerically newest stable release.
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  security-events: write
 
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  # (A) TAG-REBUILD: nur bei Cron oder manuell (rebuild_tags=true)
-  select-tags:
-    if: ${{ github.event_name == 'schedule' || inputs.rebuild_tags }}
-    runs-on: ubuntu-latest
+  plan:
+    if: github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55 # The 45-minute CI wait budget plus checkout and planning.
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     outputs:
-      tags_json: ${{ steps.out.outputs.tags_json }}
-      latest_tag: ${{ steps.out.outputs.latest_tag }}
+      has_release: ${{ steps.plan.outputs.has_release }}
+      entry: ${{ steps.plan.outputs.entry }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
-
-      - id: out
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          num="${{ inputs.num_tags }}"
-          [ -z "${num}" ] && num=1
-
-          TAGS="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n "${num}")"
-          printf 'Selected tags:\n%s\n' "${TAGS}"
-
-          # Tags als JSON
-          JSON_TAGS="$(printf '%s\n' "${TAGS}" | jq -R . | jq -s -c .)"
-          echo "tags_json=${JSON_TAGS}" >> "$GITHUB_OUTPUT"
-
-          # NEUSTER Tag (erste Zeile der sortierten Liste)
-          LATEST_TAG="$(printf '%s\n' "${TAGS}" | head -n 1)"
-          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
-
-  rebuild:
-    needs: select-tags
-    if: ${{ needs.select-tags.outputs.tags_json != '' }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tag: ${{ fromJSON(needs.select-tags.outputs.tags_json) }}
-        image:
-          - name: 'portwatcher'
-            dockerfile: 'resources/portwatcher/Dockerfile'
-            context: 'resources/portwatcher'
-
-    steps:
-      - name: Checkout at tag
-        uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          ref: ${{ matrix.tag }}
-          fetch-depth: 0
-
-      - name: Resolve image build context
-        id: build_paths
+          python-version-file: .python-version
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Wait for exact-commit CI before planning build or digest reuse
+        id: plan
         env:
-          DOCKERFILE: ${{ matrix.image.dockerfile }}
-          BUILD_CONTEXT: ${{ matrix.image.context }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          dockerfile="$DOCKERFILE"
-          context="$BUILD_CONTEXT"
-          # Historical tags still use the previous root-level build context.
-          if [[ ! -f "$dockerfile" ]]; then
-            dockerfile=Dockerfile
-            context=.
-          fi
-          test -f "$dockerfile"
-          test -d "$context"
-          {
-            echo "dockerfile=$dockerfile"
-            echo "context=$context"
-          } >> "$GITHUB_OUTPUT"
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          REFRESH: ${{ inputs.refresh }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release_plan
 
-      - name: Compute semver tags (strip v + major/minor)
-        id: semver
-        shell: bash
-        run: |
-          set -euo pipefail
-          v="${{ matrix.tag }}"
-          v="${v#v}"                 # v1.45.1 -> 1.45.1
-
-          IFS='.' read -r major minor patch extra <<< "$v"
-          if [[ -z "${major:-}" || -z "${minor:-}" || -z "${patch:-}" ]]; then
-            echo "Tag is not x.y.z: '$v'" >&2
-            exit 1
-          fi
-
-          echo "full=$v"           >> "$GITHUB_OUTPUT"   # 1.45.1
-          echo "minor=$major.$minor" >> "$GITHUB_OUTPUT" # 1.45
-          echo "major=$major"      >> "$GITHUB_OUTPUT"   # 1
-
-      - name: Login to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Docker meta (rebuild tag + aliases)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
-          tags: |
-            type=raw,value=${{ steps.semver.outputs.full }}
-            type=raw,value=${{ steps.semver.outputs.minor }}
-            type=raw,value=${{ steps.semver.outputs.major }}
-            type=raw,value=latest,enable=${{ matrix.tag == needs.select-tags.outputs.latest_tag }}
-          labels: |
-            org.opencontainers.image.source=${{ github.repository }}
-
-      # Pre-build (amd64) zum Scannen, nicht pushen
-      - name: Build (scan image)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ steps.build_paths.outputs.context }}
-          file: ${{ steps.build_paths.outputs.dockerfile }}
-          pull: true               # aktualisiert Base-Image
-          push: false
-          load: true
-          platforms: linux/amd64
-          tags: scan:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy FS (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
-        with:
-          scan-type: fs
-          format: sarif
-          output: trivy-fs.sarif
-          ignore-unfixed: false
-          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-          exit-code: '0'
-
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: sarif
-          output: trivy-rebuild.sarif
-          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-          ignore-unfixed: false
-          exit-code: '0'
-
-      - name: Trivy Image (gate)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: HIGH,CRITICAL
-
-      - name: Upload SARIF
-        if: >-
-          ${{ always() && github.event.repository.private == false &&
-              hashFiles('trivy-fs.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-fs.sarif
-          category: trivy-fs-rebuild-${{ matrix.image.name }}-${{ matrix.tag }}
-
-      - name: Upload SARIF
-        if: >-
-          ${{ always() && github.event.repository.private == false &&
-              hashFiles('trivy-rebuild.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-rebuild.sarif
-          category: trivy-image-rebuild-${{ matrix.image.name }}-${{ matrix.tag }}
-
-      - name: Build & Push (multi-arch, overwrite tag)
-        if: ${{ success() }}
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ steps.build_paths.outputs.context }}
-          file: ${{ steps.build_paths.outputs.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # (B) KLASSISCHER RELEASE: nur bei Tag-Push
-  release:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - name: 'portwatcher'
-            dockerfile: 'resources/portwatcher/Dockerfile'
-            context: 'resources/portwatcher'
-
+  image:
+    needs: plan
+    if: needs.plan.outputs.has_release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      security-events: write
+    outputs:
+      artifact_name: ${{ steps.report_name.outputs.name }}
+    env:
+      RELEASE_ENTRY: ${{ needs.plan.outputs.entry }}
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Login to GHCR
-        uses: docker/login-action@v4
+      - name: Checkout the workflow's automation independently of release sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .automation
+          persist-credentials: false
+      - name: Checkout exactly the CI-approved source commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.entry).sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .automation/.python-version
+      - name: Reject a moved tag or a newer unfinished/failed CI attempt
+        working-directory: .automation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release_guard
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Docker meta (semver without v + latest)
-        id: meta
-        uses: docker/metadata-action@v6
+          password: ${{ github.token }}
+      - name: Resolve modern/legacy build paths or pull immutable source manifests
+        id: prepare
+        working-directory: .automation
+        run: python3 -m tools.release_image prepare --source ../source
+      # Build each platform once. All builds refresh apt/pip, including unchanged base digests.
+      # Full CycloneDX inventories and checked-source provenance receipts are generated below.
+      - name: Build amd64
+        if: fromJSON(needs.plan.outputs.entry).mode == 'build'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
-          tags: |
-            # nimmt v1.2.3 und macht 1.2.3
-            type=semver,pattern={{version}},prefix=
-            type=semver,pattern={{major}}.{{minor}},prefix=
-            type=semver,pattern={{major}},prefix=
-            type=raw,value=latest,enable={{is_default_branch}}
-          labels: |
-            org.opencontainers.image.source=${{ github.repository }}
-
-      # Pre-build (amd64) zum Scannen
-      - name: Pre-build (load for scan)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.image.context }}
-          file: ${{ matrix.image.dockerfile }}
-          pull: true
-          push: false
-          load: true
+          context: ${{ steps.prepare.outputs.context }}
+          file: ${{ steps.prepare.outputs.dockerfile }}
           platforms: linux/amd64
-          tags: scan:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          format: sarif
-          output: trivy-release.sarif
-          exit-code: '0'
-          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-          ignore-unfixed: false
-
-      - name: Trivy Image (enforce severity)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: scan:${{ github.sha }}
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Upload SARIF
-        if: >-
-          ${{ always() && github.event.repository.private == false &&
-              hashFiles('trivy-release.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-release.sarif
-          category: trivy-image-release-${{ matrix.image.name }}
-
-      - name: Build & Push (multi-arch)
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.image.context }}
-          file: ${{ matrix.image.dockerfile }}
-          platforms: linux/amd64,linux/arm64
+          load: true
           pull: true
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: true
+          provenance: false
+          sbom: false
+          tags: portwatcher-release:amd64
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ fromJSON(needs.plan.outputs.entry).sha }}
+            org.opencontainers.image.version=${{ fromJSON(needs.plan.outputs.entry).ref }}
+      - name: Build arm64
+        if: always() && steps.prepare.outcome == 'success' && fromJSON(needs.plan.outputs.entry).mode == 'build'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ${{ steps.prepare.outputs.context }}
+          file: ${{ steps.prepare.outputs.dockerfile }}
+          platforms: linux/arm64
+          load: true
+          pull: true
+          no-cache: true
+          provenance: false
+          sbom: false
+          tags: portwatcher-release:arm64
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ fromJSON(needs.plan.outputs.entry).sha }}
+            org.opencontainers.image.version=${{ fromJSON(needs.plan.outputs.entry).ref }}
+      - name: Install pinned Trivy
+        id: trivy
+        if: always() && steps.prepare.outcome == 'success'
+        working-directory: .automation
+        run: |
+          python3 -m tools.toolchain trivy
+          echo "$GITHUB_WORKSPACE/.automation/.lint-tools/bin" >> "$GITHUB_PATH"
+      - name: Validate both images, scan once per architecture and generate SBOMs
+        if: always() && steps.prepare.outcome == 'success' && steps.trivy.outcome == 'success'
+        working-directory: .automation
+        run: python3 -m tools.release_image scan --reports ../reports
+      - name: Publish only the validated manifests and protect version aliases
+        working-directory: .automation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release_image publish --reports ../reports
+      - name: Identify this attempt's evidence
+        id: report_name
+        if: always() && hashFiles('reports/*') != ''
+        env:
+          RELEASE_TAG: ${{ fromJSON(needs.plan.outputs.entry).ref }}
+        run: echo "name=portwatcher-release-$RELEASE_TAG-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Preserve reports and checked-source publication receipts
+        if: always() && hashFiles('reports/*') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.report_name.outputs.name }}
+          path: reports/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload optional Code Scanning evidence
+        if: always() && github.event.repository.private == false && hashFiles('reports/*.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: reports
+
+  notes:
+    name: Publish release notes
+    needs: [plan, image]
+    if: >-
+      needs.image.result == 'success' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.refresh != true))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      packages: read
+    env:
+      RELEASE_ENTRY: ${{ needs.plan.outputs.entry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - name: Download only this workflow run's publication receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION_ARTIFACT: ${{ needs.image.outputs.artifact_name }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$PUBLICATION_ARTIFACT" --dir "$RUNNER_TEMP/publication"
+      - name: Verify published digests, prepare notes and preserve existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ fromJSON(needs.plan.outputs.entry).ref }}
+        run: python3 -m tools.create_release_notes --tag "$RELEASE_TAG" --receipts "$RUNNER_TEMP/publication" --output "$RUNNER_TEMP/release-notes.md" --publish

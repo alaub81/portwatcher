@@ -1,0 +1,171 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:enableMajor",
+    ":dependencyDashboard"
+  ],
+  "timezone": "Europe/Berlin",
+  "schedule": [
+    "* 0-5 * * 1"
+  ],
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 3,
+  "rebaseWhen": "conflicted",
+  "ignoreUnstable": true,
+  "automerge": false,
+  "platformAutomerge": false,
+  "ignoreTests": false,
+  "labels": [
+    "dependencies"
+  ],
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "ignorePaths": [
+    "**/.lint-venv/**",
+    "**/.lint-tools/**",
+    "**/node_modules/**",
+    "reports/**"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update each native tool release tag and platform checksum together",
+      "managerFilePatterns": [
+        "/^lint-tools\\.json$/"
+      ],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "\"repository\":\\s*\"(?<depName>[^\"]+)\"[\\s\\S]*?\"assets\":\\s*\\{[\\s\\S]*?\\n    \\}",
+        "\"version\":\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\",\\s*\"sha256\":\\s*\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep the isolated registry integration fixture visible to Renovate",
+      "managerFilePatterns": [
+        "/^tests/release_smoke\\.py$/"
+      ],
+      "matchStrings": [
+        "\"registry:(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
+      ],
+      "depNameTemplate": "registry",
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "\"registry:{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}\""
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.renovate-version$/"
+      ],
+      "matchStrings": [
+        "(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "renovate/renovate",
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Do not update this repository's own published image from Compose",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/alaub81/portwatcher"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep runner updates compatible with the pinned actionlint until reviewed",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "allowedVersions": "/^24\\.04$/"
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pinDigest"
+      ],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchPackageNames": [
+        "python"
+      ],
+      "matchManagers": [
+        "dockerfile",
+        "pyenv"
+      ],
+      "groupName": "Python runtime and developer interpreter"
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "python",
+        "ghcr.io/maxmind/geoipupdate",
+        "registry"
+      ],
+      "pinDigests": true
+    },
+    {
+      "description": "Only this explicit development-tool allowlist may automerge after passing checks",
+      "matchManagers": [
+        "pip_requirements"
+      ],
+      "matchFileNames": [
+        "tests/requirements-lint.txt"
+      ],
+      "matchPackageNames": [
+        "ruff",
+        "PyYAML"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "Python check tools",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": false,
+      "rebaseWhen": "behind-base-branch"
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "github-release-attachments"
+      ],
+      "automerge": false,
+      "groupName": null,
+      "prBodyNotes": [
+        "All platform asset versions and SHA-256 checksums must update together; CI rejects partial native-tool updates."
+      ]
+    },
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "groupName": null
+    }
+  ]
+}

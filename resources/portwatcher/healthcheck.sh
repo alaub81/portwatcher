@@ -1,23 +1,27 @@
 #!/bin/sh
-host="127.0.0.1"
-port="${PW_PORT:-5555}"
-timeout=2
+set -eu
+
 python3 - <<'PY'
-import os, socket, sys
-host="127.0.0.1"
-port=int(os.environ.get("PW_PORT","5555"))
-s=socket.socket()
-s.settimeout(2)
+import os
+import socket
+import sys
+
+
+def env_value(name, default):
+    value = os.environ.get(name, "").split("#", 1)[0].strip()
+    return value or default
+
+
+host = env_value("PW_HOST", "0.0.0.0")
+host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
 try:
-    s.connect((host, port))
-    # Option: kurz lesen, falls Banner gesetzt ist (nicht zwingend)
-    try:
-        s.settimeout(0.5)
-        s.recv(64)
-    except Exception:
+    port = int(env_value("PW_PORT", "5555"))
+except ValueError:
+    port = 5555
+
+try:
+    with socket.create_connection((host, port), timeout=2):
         pass
-    s.close()
-    sys.exit(0)
-except Exception:
+except OSError:
     sys.exit(1)
 PY

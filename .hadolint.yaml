@@ -1,0 +1,5 @@
+# Package refresh intentionally resolves supported versions during each build.
+# Runtime constraints live in requirements.txt; OS security fixes remain available.
+ignored:
+  - DL3008
+  - DL3013

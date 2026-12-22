@@ -2,3 +2,9 @@
 .archive
 geoipupdate.env
 portwatcher.env
+.lint-venv/
+.lint-tools/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+reports/

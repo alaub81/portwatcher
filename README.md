@@ -1,210 +1,277 @@
 # Portwatcher
 
-A lightweight TCP watcher (Python/asyncio) that logs inbound connections and notifies you via **email** and **ntfy push**.  
-Includes **offline geolocation (MaxMind)** with an optional online fallback, **rDNS**, **per‑IP cooldown**, **healthcheck/CIDR ignore**, **payload snippet & protocol detection** (HTTP/TLS/SSH/…).
+Portwatcher is a lightweight Python/asyncio TCP watcher for Docker. It records
+inbound connections and sends email or ntfy alerts with source IP, destination
+port and optional GeoIP, reverse DNS and initial-payload details.
 
 ## Features
 
-- Listens on a configurable TCP port (IPv4/IPv6)
-- Notifications via **email** (SMTP) and **ntfy** (toggle per channel)
-- Subject/title like `DE Heidelberg 78.43.247.28` (ISO country, city/region, IP)
-- **Offline geo** using MaxMind **GeoLite2-City/ASN** (sidecar keeps DBs fresh)
-- **rDNS** (short timeout, optional)
-- **Per-IP cooldown** to prevent mail/push storms
-- **Ignore** healthchecks and local/CIDR ranges (optionally also remove from logs)
-- **Payload snippet** (text/hex/base64, length-limited) + **protocol detection**: HTTP (method/host/UA), TLS (SNI/ALPN/optional JA3), SSH banner, VNC/RDP/Redis…
-- Timezone‑aware timestamps (default: `Europe/Berlin`)
-- Multi-arch container image on **GHCR** (`linux/amd64`, `linux/arm64`)
+- Configurable IPv4/IPv6 TCP listener and optional response banner.
+- Independently enabled SMTP email and ntfy push notifications, with subjects such
+  as `DE Heidelberg 78.43.247.28` when location data is available.
+- Offline MaxMind GeoLite2 City/ASN enrichment; a sidecar refreshes the shared databases.
+- Optional online GeoIP fallback, reverse DNS with timeout, and approximate coordinates.
+- Shared per-IP cooldown with suppressed-event counts, plus loopback/private/CIDR ignore rules.
+- Bounded payload snippets in text, hex or base64; best-effort HTTP, TLS ClientHello,
+  SSH, VNC, RDP and Redis-like detection. Optional JA3 parsing is available.
+- Timezone-aware timestamps, optional UTC, and non-root/read-only application operation.
+- Linux amd64 and arm64 images on GHCR.
 
----
+## Requirements and compatibility
 
-## Architecture
+Use Docker Engine or Docker Desktop with Docker Compose v2 or later. These are
+Linux images, including on Docker Desktop; 32-bit ARM, native macOS services and
+Windows containers are not supported targets. The example stack needs MaxMind
+GeoLite2 account/license credentials and outbound access for database updates.
+Configure at least one notification destination. Development checks use Python 3.14.
 
-- **portwatcher** (app): `/app/portwatcher.py` listens on the port and sends notifications
-- **geoipupdate** (sidecar): downloads/refreshes MaxMind DBs into a **shared volume** `/usr/share/GeoIP`
-
-```txt
-[geoipupdate] ──writes──>  [volume: /usr/share/GeoIP]  <──reads── [portwatcher]
-```
-
----
+Portwatcher observes connections; it is not a firewall or an authenticated service
+endpoint. Expose only the intended TCP port. Payloads, IP addresses and location
+metadata can appear in notifications. See [Security](SECURITY.md) and the
+[configuration reference](docs/configuration.md) before enabling optional data flows.
 
 ## Quick start
 
-1) **Clone** and enter the repo
+For a new installation, clone the repository and create local configuration from
+the examples. The copied files hold your settings and credentials; do not commit them.
 
 ```bash
 git clone https://github.com/alaub81/portwatcher.git
 cd portwatcher
+cp .env.example .env
+cp portwatcher.env.example portwatcher.env
+cp geoipupdate.env.example geoipupdate.env
+chmod 600 .env portwatcher.env geoipupdate.env
 ```
 
-2) **Create configs** from the examples
+Edit `.env` to select the port/timezone (defaults: `5555`, `Europe/Berlin`). In
+`geoipupdate.env`, replace the MaxMind account and license-key placeholders; keep
+both `GeoLite2-City` and `GeoLite2-ASN` editions so the example healthcheck can pass.
+The sidecar stores them in the named `geoip-db` volume, mounted at `/usr/share/GeoIP`.
 
-- Copy `.env.example` → `.env` and adjust (port, timezone …)
-- Copy `portwatcher.env.example` → `portwatcher.env` and adjust (SMTP, ntfy, …)
-- Copy `geoipupdate.env.example` → `geoipupdate.env` and fill in your **MaxMind** Account/Key
+For an SMTP-only start, configure these entries in `portwatcher.env`, replacing all
+placeholders with your service's values. STARTTLS on port 587 is enabled; this
+client does not use implicit SMTPS on port 465. Disable an unused channel explicitly.
 
-3) **Start with Docker Compose**
+```dotenv
+PW_ENABLE_EMAIL=1
+PW_ENABLE_PUSH=0
+PW_SMTP_SERVER=smtp.example.invalid
+PW_SMTP_PORT=587
+PW_SMTP_STARTTLS=1
+PW_SMTP_USER=REPLACE_WITH_SMTP_USERNAME
+PW_SMTP_PASS=REPLACE_WITH_SMTP_PASSWORD
+PW_MAIL_FROM=watcher@example.invalid
+PW_MAIL_TO=operator@example.invalid
+```
+
+An ntfy-only alternative is described under [Advanced use](#advanced-use). Once
+configuration is complete, start the published images:
 
 ```bash
 docker compose pull
 docker compose up -d
-docker compose logs -f portwatcher
+docker compose ps
+docker compose logs --tail 50 portwatcher
 ```
 
----
+Expect both services to become healthy after the initial database download and a
+`portwatcher listening on` log with the configured port. Missing/invalid MaxMind
+credentials prevent the stack from passing its initial database readiness check.
+A container-local connection confirms the listener without sending an alert,
+because loopback is ignored by default:
 
-## Docker Compose (excerpt)
-
-```yaml
-services:
-  geoipupdate:
-    image: ghcr.io/maxmind/geoipupdate:latest
-    restart: unless-stopped
-    env_file:
-      - geoipupdate.env
-    environment:
-      TZ: ${PW_TZ}  
-    volumes:
-      - geoip-db:/usr/share/GeoIP
-    healthcheck:
-      test: ["CMD", "sh", "-c", "test -f /usr/share/GeoIP/GeoLite2-City.mmdb -a -f /usr/share/GeoIP/GeoLite2-ASN.mmdb"]
-      interval: 1m
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-
-  portwatcher:
-    image: ghcr.io/alaub81/portwatcher:latest
-    restart: unless-stopped
-    env_file:
-      - portwatcher.env
-      - .env
-    environment:
-      TZ: ${PW_TZ}
-      # vermeidet __pycache__-Writes auf read-only FS
-      PYTHONDONTWRITEBYTECODE: "1"
-    ports:
-      - "${PW_PORT:-5555}:${PW_PORT:-5555}/tcp"
-    volumes:
-      - geoip-db:/usr/share/GeoIP
-    user: "10001:10001"
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    ulimits:
-      nofile: 16384
-    depends_on:
-      geoipupdate:
-        #condition: service_started  # oder 'service_healthy' falls HC gesetzt
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/app/healthcheck.sh"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    logging:
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-volumes:
-  geoip-db:
+```bash
+docker compose exec -T portwatcher python3 -c 'import os,socket; s=socket.create_connection(("127.0.0.1",int(os.environ["PW_PORT"])),timeout=2); s.close(); print("TCP listener reachable")'
 ```
 
-**Local dev / own build (optional):**  
-You can also build locally (Dockerfile included) or add a `docker-compose.dev.yml` override.
+For a real notification check, connect from another controlled machine whose
+source is not ignored, using the published host/port. For example, with netcat:
 
----
+```bash
+printf 'GET /portwatcher-check HTTP/1.1\r\nHost: example.invalid\r\n\r\n' | nc -w 2 YOUR_SERVER 5555
+```
 
-## Configuration
+Expect an alert in your configured channel with the peer IP, `Local destination
+port` and HTTP details. A repeated test from the same IP may be suppressed by the
+cooldown. For an existing installation, use [Updates and data](#updates-and-data)
+and keep your current env files/project name instead of copying examples over them.
 
-All variables are documented in **`*.env.example`** files. Key groups:
+## Build and run locally
 
-### Basics
+From the checkout root, reuse the three configured env files above. The
+standalone `compose.dev.yml` builds the same application with the same runtime
+settings; it is not an override to combine with `compose.yml`.
 
-- `PW_HOST` (`0.0.0.0`) – bind address
-- `PW_LOG_LEVEL` (`INFO`/`DEBUG`/…)
-- `PW_BANNER` – optional banner text sent to clients
+```bash
+docker compose -f compose.dev.yml up -d --build
+docker compose -f compose.dev.yml ps
+docker compose -f compose.dev.yml logs --tail 50 portwatcher
+```
 
-### Notifications
-
-- `PW_ENABLE_EMAIL`, `PW_ENABLE_PUSH`
-- **SMTP:** `PW_SMTP_SERVER`, `PW_SMTP_PORT`, `PW_SMTP_STARTTLS`, `PW_SMTP_USER`, `PW_SMTP_PASS` **or** `PW_SMTP_PASS_FILE`, `PW_MAIL_FROM`, `PW_MAIL_TO`
-- **ntfy:** `PW_NTFY_SERVER`, `PW_NTFY_TOPIC`, `PW_NTFY_PRIORITY`, `PW_NTFY_TAGS`
-
-### Geo / rDNS
-
-- **Offline:** `PW_GEOIP_CITY_DB=/usr/share/GeoIP/GeoLite2-City.mmdb`, `PW_GEOIP_ASN_DB=/usr/share/GeoIP/GeoLite2-ASN.mmdb`
-- **Online (optional):** `PW_IPAPI_ENABLE=0|1`, `PW_IPAPI_BUDGET_PER_MIN`
-- `PW_RDNS_ENABLE`, `PW_RDNS_TIMEOUT`
-
-### Ignore / Healthchecks
-
-- `PW_NOTIFY_IGNORE_LOOPBACK=1` – mute 127.0.0.0/8, ::1
-- `PW_NOTIFY_IGNORE_PRIVATES=0|1` – mute RFC1918/link-local
-- `PW_NOTIFY_IGNORE_CIDRS="172.24.0.0/16,::1/128"` – custom ranges
-- `PW_LOG_IGNORE_SUPPRESSED=1` – also remove suppressed events from logs
-
-### Payload & detection
-
-- `PW_CAPTURE_PAYLOAD=1`, `PW_PROBE_MAX_BYTES` (default 2048), `PW_PROBE_TIMEOUT_MS` (default 800)
-- `PW_PAYLOAD_IN_NOTIF=1`, `PW_PAYLOAD_MAX_CHARS` (default 600), `PW_PAYLOAD_MODE=auto|text|hex|base64`, `PW_PAYLOAD_STRIP_CONTROL=1`
-- `PW_TLS_JA3=0|1` – optional TLS JA3 fingerprint
-
-### Rate-limit, time, detail fields
-
-- `PW_RL_COOLDOWN_S` (default 1800), `PW_RL_FORGET_S` (default 86400)
-- `PW_TZ=Europe/Berlin`, `PW_TS_INCLUDE_UTC=0|1`
-- `PW_INCLUDE_CITY=1`, `PW_INCLUDE_COORDS=0`, `PW_LATLON_PRECISION=2`
-
-> **Note:** `.env` and `geoipupdate.env` are **gitignored**. Examples are tracked: `.env.example`, `geoipupdate.env.example`.
-
----
-
-## Local build (optional)
-
-The simplified Dockerfile uses `python:3.13-slim` and installs `python3-geoip2` via APT.
+Expect the same healthy services and listening log as the published-image path.
+Stop the active stack before switching between published and local images, keeping
+the same project name to reuse `geoip-db`. For an image-only build:
 
 ```bash
 docker build -t portwatcher:dev resources/portwatcher
-docker run --rm -it -p 1417:1417 --env-file .env -v geoip-db:/usr/share/GeoIP portwatcher:dev
 ```
 
----
+The Dockerfile uses `python:3.14-slim`, installs GeoIP support with pip from
+`resources/portwatcher/requirements.txt`, and builds only from
+`resources/portwatcher/`. Repository tooling and operator configuration stay outside
+that image context. Historical root-level builds have an explicitly tested release fallback.
 
-## CI/CD (GitHub Actions)
+## Advanced use
 
-- **CI:** Python syntax check & Docker build (no push)
-- **Release:** Buildx (driver `docker-container`) + push to **GHCR** (`ghcr.io/alaub81/portwatcher:{latest,SHA}`), optional multi-arch
+### ntfy and channel selection
 
-> Tip: In repo **Settings → Actions → Workflow permissions**, set **Read and write** so `GITHUB_TOKEN` can push to GHCR.
+To use ntfy instead of email, change these entries in `portwatcher.env`:
 
----
+```dotenv
+PW_ENABLE_EMAIL=0
+PW_ENABLE_PUSH=1
+PW_NTFY_SERVER=https://ntfy.sh
+PW_NTFY_TOPIC=REPLACE_WITH_YOUR_TOPIC
+PW_NTFY_PRIORITY=5
+PW_NTFY_TAGS=rotating_light,shield
+```
 
-## Security
+Choose a topic/server whose access policy fits your data. HTTPS encrypts delivery,
+but an unusual topic name is not access control; this client has no configured
+ntfy username/token header. For authenticated delivery use the SMTP path or an
+appropriately restricted ntfy deployment. Recreate Portwatcher after changes and
+repeat the remote connection check; expect a push. Both channels may be enabled.
 
-- Never commit secrets. Use `*.env` (gitignored), `PW_SMTP_PASS_FILE` (Docker Secrets), or Actions secrets.
-- Container runs **non-root**, filesystem **read-only**, `cap_drop: [ALL]`, `no-new-privileges`.
-- Payload snippets are length‑limited and control chars are sanitized; consider header redaction if needed.
+### Ignore rules, cooldown and health probes
 
----
+Loopback probes are muted by default with `PW_NOTIFY_IGNORE_LOOPBACK=1` and
+`PW_LOG_IGNORE_SUPPRESSED=1`. Optional private-network and custom-range rules:
 
-## Troubleshooting
+```dotenv
+PW_NOTIFY_IGNORE_PRIVATES=1
+PW_NOTIFY_IGNORE_CIDRS=172.24.0.0/16,2001:db8::/32
+PW_RL_COOLDOWN_S=1800
+PW_RL_FORGET_S=86400
+```
 
-- **Geo fields empty:** ensure DBs exist in the app container (`/usr/share/GeoIP`); check sidecar health.
-- **`ModuleNotFoundError: geoip2`:** ensure the image contains `python3-geoip2` (APT) or `geoip2` (pip).
-- **Healthcheck messages/logs:** set `PW_NOTIFY_IGNORE_LOOPBACK=1` and optionally `PW_LOG_IGNORE_SUPPRESSED=1`.
-- **Timezone/UTC suffix:** set `PW_TZ`, optionally enable `PW_TS_INCLUDE_UTC`.
-- **GHA cache error (“docker driver”):** set up Buildx with `driver: docker-container`.
+Only enable private-network suppression if you intend to mute LAN clients too.
+For a notification check, use a source outside the ignored ranges. Subsequent
+allowed alerts include suppressed-event counts; process restarts reset this memory.
 
----
+### Payload, protocol and location details
 
-Image build inputs live in `resources/portwatcher/`, including the Dockerfile and
-its `.dockerignore`. Compose, runtime configuration and repository tooling remain
-outside the image context.
-Release rebuilds also support the previous layout when building historical tags.
+Defaults capture at most 2048 initial bytes for up to 800 ms and include a snippet
+limited to 600 characters plus a truncation suffix. `PW_PAYLOAD_MODE` accepts
+`auto`, `text`, `hex` or `base64`; control-character filtering is enabled. To keep
+protocol detection while omitting raw snippets, set `PW_PAYLOAD_IN_NOTIF=0`.
+To skip the probe and its classification entirely, set `PW_CAPTURE_PAYLOAD=0`.
+Confirm the expected fields are absent/present in the next allowed notification.
+
+HTTP details include request/host/user-agent; TLS metadata can include SNI/ALPN
+when parsed. `PW_TLS_JA3=1` enables optional JA3 parsing; it does not add a JA3
+line to the current notification body. Detection is best effort, not a complete
+session or TLS endpoint. Portwatcher does not decrypt traffic, and snippet limits
+do not redact headers or credentials.
+
+GeoIP uses offline databases by default. Reverse DNS is enabled with a one-second
+timeout. Optional settings include `PW_INCLUDE_CITY=1`, `PW_INCLUDE_COORDS=1`,
+`PW_LATLON_PRECISION=2` and `PW_TS_INCLUDE_UTC=1`. `PW_IPAPI_ENABLE=1` enables an
+online fallback for missing fields, subject to caching and a request budget.
+Its default endpoint is HTTP; review the [data-flow details](docs/configuration.md#geoip-and-reverse-dns)
+before opting in. Check an allowed public-source notification for the chosen fields.
+
+## Configuration and operation
+
+The complete [configuration reference](docs/configuration.md) covers defaults,
+SMTP secrets, ntfy, GeoIP/rDNS, cache, rate limit, timestamps and payload options.
+All three local env files are ignored; examples remain tracked. Put `PW_PORT` and
+`PW_TZ` in `.env`, application settings in `portwatcher.env`, and MaxMind download
+settings in `geoipupdate.env`. Use comments on separate lines.
+
+`PW_SMTP_PASS_FILE` can read a mounted Docker secret; configure the corresponding
+mount as well as the variable. Use it for passwords containing `#`, which ordinary
+env parsing treats as a comment delimiter. The application runs as UID/GID 10001
+with a read-only root filesystem, `/tmp` tmpfs, no capabilities and no privilege
+escalation. Healthchecks connect to the configured listener.
+
+Use `docker compose stop` to stop without deleting containers/data, and
+`docker compose up -d` to start again. `docker compose down` removes the stack's
+containers/network while preserving named volumes unless `-v` is supplied.
+
+## Updates and data
+
+Back up restricted env files, record the Compose project name and deployed image
+digest, and review [migration notes](docs/release-notes.md). Keep your existing
+`geoip-db` volume and credentials; do not use `down -v` during an update.
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail 50 portwatcher
+```
+
+Expect healthy services and the listener confirmation. Publication does not update
+running containers automatically. See [updates, backup and rollback](docs/releases.md#updating-an-installation)
+for the full procedure and [the repository profile](docs/standard-v1.md) for renamed
+Compose files and port compatibility.
+
+## Development and checks
+
+Set up Python 3.14 and the pinned tools in [Development and checks](docs/development.md),
+then run the same entry points used by CI:
+
+```bash
+tests/linter-check.sh
+tests/test-check.sh
+tests/smoke-check.sh
+```
+
+Behavior tests run offline with fakes. Smoke tests require Docker and cover both
+Linux architectures. [CI and security scans](docs/security-scans.md) explains the
+change planner, `CI required`, complete Trivy evidence, weekly published-image
+checks and monthly secret-history checks. HIGH findings are reported; fixable
+CRITICAL findings block the shared gate.
+
+[Releases](docs/releases.md) require exact-commit default-branch CI, test and scan
+both variants, publish the checked digests, protect aliases and generate notes.
+Tuesday refreshs rebuild only the numerically latest stable release. Workflow
+permissions are declared per job. [Dependency updates](docs/dependencies.md) explains
+Renovate, Dependabot and the limited automerge allowlist.
+
+## Help and security
+
+### Troubleshooting
+
+- **Stack waiting for GeoIP:** check `docker compose logs geoipupdate`, credentials,
+  both City/ASN editions and the shared volume. Initial downloads need network access.
+- **Empty location fields:** check database paths and a public source; unknown or
+  private addresses may have no GeoIP/rDNS data.
+- **Missing notifications:** check channel flags/destinations, ignore rules and
+  cooldown. Loopback health checks deliberately produce no notification.
+- **`ModuleNotFoundError: geoip2`:** rebuild with the runtime requirements file.
+- **Timezone or UTC suffix:** configure `PW_TZ`/`PW_TS_INCLUDE_UTC` and recreate the service.
+- **Buildx cache driver errors:** use the `docker-container` Buildx driver as in CI.
+
+Open a [bug report](https://github.com/alaub81/portwatcher/issues/new?template=bug_report.md)
+with the image tag/digest, architecture, Docker/Compose versions, reproduction and
+anonymized logs. Remove credentials, IP addresses and captured client data first.
+Report vulnerabilities through the private route in [SECURITY.md](SECURITY.md).
+
+## Guides
+
+See the [documentation index](docs/README.md) for configuration, operations,
+development, dependency updates, release policy and GitHub rollout status.
+
+## Support this project
+
+If Portwatcher is useful to you, you can optionally
+[buy me a coffee](https://www.buymeacoffee.com/alaub81). Contributions are voluntary.
+
+## License and credits
+
+Portwatcher is available under the [MIT License](LICENSE), copyright Andreas Laub.
+It uses Python/asyncio and the GeoIP2 library. GeoLite2 data/download services are
+provided by MaxMind under their applicable terms; ntfy is a separate notification
+service. This project is independent of MaxMind and ntfy.

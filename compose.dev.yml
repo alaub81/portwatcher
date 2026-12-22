@@ -5,7 +5,7 @@ services:
     env_file:
       - geoipupdate.env
     environment:
-      TZ: ${PW_TZ}  
+      TZ: ${PW_TZ:-Europe/Berlin}
     volumes:
       - geoip-db:/usr/share/GeoIP
     healthcheck:
@@ -16,15 +16,20 @@ services:
       start_period: 30s
 
   portwatcher:
-    image: ghcr.io/alaub81/portwatcher:latest
+    build:
+      context: ./resources/portwatcher
+      dockerfile: Dockerfile
+    image: portwatcher:latest
     restart: unless-stopped
     env_file:
       - portwatcher.env
       - .env
     environment:
-      TZ: ${PW_TZ}
-      # vermeidet __pycache__-Writes auf read-only FS
+      TZ: ${PW_TZ:-Europe/Berlin}
+      # Prevent bytecode writes on the read-only filesystem.
       PYTHONDONTWRITEBYTECODE: "1"
+      PW_PORT: ${PW_PORT:-5555}
+      PW_TZ: ${PW_TZ:-Europe/Berlin}
     ports:
       - "${PW_PORT:-5555}:${PW_PORT:-5555}/tcp"
     volumes:
@@ -41,7 +46,6 @@ services:
       nofile: 16384
     depends_on:
       geoipupdate:
-        #condition: service_started  # oder 'service_healthy' falls HC gesetzt
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/bin/sh", "/app/healthcheck.sh"]

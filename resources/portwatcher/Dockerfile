@@ -1,20 +1,21 @@
 # syntax=docker/dockerfile:1
 FROM python:3.14-slim
 
-# Systempakete nur, was nötig ist
+# Install only required system packages.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir "geoip2>=4,<5"
+COPY requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements.txt
 
-# App-User & Verzeichnisse
+# Create the application user and directories.
 WORKDIR /app
 RUN adduser --disabled-password --gecos "" --home /app --uid 10001 app \
  && mkdir -p /usr/share/GeoIP \
  && chown -R app:app /app /usr/share/GeoIP
 
-# Dateien
+# Copy runtime files.
 COPY --chown=app:app portwatcher.py /app/portwatcher.py
 COPY --chown=app:app entrypoint.sh /app/entrypoint.sh
 COPY --chown=app:app healthcheck.sh /app/healthcheck.sh
@@ -23,5 +24,5 @@ RUN chmod +x /app/*.sh
 EXPOSE 5555/tcp
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/bin/sh", "/app/healthcheck.sh"]
 
-USER app
+USER 10001:10001
 ENTRYPOINT ["/app/entrypoint.sh"]

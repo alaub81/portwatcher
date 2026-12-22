@@ -2,56 +2,169 @@ name: CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      images: ${{ steps.plan.outputs.images }}
+      dependencies: ${{ steps.plan.outputs.dependencies }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          python-version: '3.12'
-      - run: python -m compileall -q .
-
-      - uses: docker/setup-buildx-action@v4
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          driver: docker-container
+          python-version-file: .python-version
+      - name: Plan applicable checks
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 -m tools.ci_plan
 
-      - uses: docker/build-push-action@v7
+  checks:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+      - name: Install pinned check tools
+        run: |
+          python3 -m venv .lint-venv
+          .lint-venv/bin/python -m pip install -r tests/requirements-lint.txt
+          python3 -m tools.toolchain shellcheck hadolint actionlint
+      - name: Run static and documentation checks
+        run: tests/linter-check.sh
+      - name: Validate Renovate and real dependency extraction
+        if: needs.plan.outputs.dependencies == 'true'
+        run: tests/renovate-check.sh
+      - name: Run offline behavior tests
+        if: needs.plan.outputs.tests == 'true'
+        run: tests/test-check.sh
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+      - name: Install pinned secret scanner
+        run: python3 -m tools.toolchain gitleaks
+      - name: Scan changed commits, or full history if the base is unavailable
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: tools/secret-check.sh
+
+  images:
+    name: Image (${{ matrix.arch }})
+    needs: [plan, checks]
+    if: needs.plan.outputs.images == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+      - name: Install check dependencies
+        run: |
+          python3 -m venv .lint-venv
+          .lint-venv/bin/python -m pip install -r tests/requirements-lint.txt
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build once for smoke tests and scan
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: resources/portwatcher
           load: true
-          tags: portwatcher:test
-
-      - name: Trivy Image (SARIF)
-        uses: aquasecurity/trivy-action@v0.36.0
+          pull: true
+          platforms: linux/${{ matrix.arch }}
+          tags: portwatcher:ci-${{ matrix.arch }}
+          cache-from: type=gha,scope=portwatcher-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=portwatcher-${{ matrix.arch }}
+      - name: Smoke-test the built image and effective Compose configuration
+        run: tests/smoke-check.sh --platform linux/${{ matrix.arch }} --image portwatcher:ci-${{ matrix.arch }}
+      - name: Install pinned Trivy
+        id: trivy
+        if: always() && steps.build.outcome == 'success'
+        run: python3 -m tools.toolchain trivy
+      - name: Scan the same image and the configured GeoIP sidecar
+        if: always() && steps.build.outcome == 'success' && steps.trivy.outcome == 'success'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          sidecar=$(.lint-venv/bin/python -c 'import yaml; print(yaml.safe_load(open("compose.yml"))["services"]["geoipupdate"]["image"])')
+          status=0
+          tools/scan-images.sh "$GITHUB_WORKSPACE/reports/trivy" "portwatcher=portwatcher:ci-$ARCH" --platform "linux/$ARCH" --category ci || status=1
+          tools/scan-images.sh "$GITHUB_WORKSPACE/reports/trivy" "geoipupdate=$sidecar" --platform "linux/$ARCH" --category ci --source remote || status=1
+          exit "$status"
+      - name: Preserve complete scan evidence after success or failure
+        if: always() && hashFiles('reports/trivy/*') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          image-ref: portwatcher:test
-          format: sarif
-          output: trivy-ci.sarif
-          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-          ignore-unfixed: false
-          exit-code: '0'
-
-      - name: Trivy Image (gate)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: portwatcher:test
-          format: table
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Upload SARIF
+          name: trivy-ci-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: reports/trivy/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload SARIF on trusted public default-branch pushes
         if: >-
-          ${{ always() && github.event.repository.private == false &&
-              hashFiles('trivy-ci.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@v4
+          always() && github.event_name == 'push' &&
+          github.ref_name == github.event.repository.default_branch &&
+          github.event.repository.private == false &&
+          hashFiles('reports/trivy/*.sarif') != ''
+        # Artifact evidence remains mandatory when Code Scanning is unavailable.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          sarif_file: trivy-ci.sarif
-          category: trivy-image-ci-portwatcher
+          sarif_file: reports/trivy
+
+  ci_result:
+    name: CI required
+    if: always()
+    needs: [plan, checks, secrets, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+      - name: Reject failures, cancellations and unexpected skips
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m tools.ci_result
