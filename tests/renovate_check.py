@@ -96,6 +96,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="portwatcher-renovate-") as temporary:
         directory = Path(temporary)
         snapshot(directory)
+        # The non-root Renovate user must traverse the Linux bind-mount root.
+        # The snapshot contains only repository files and is mounted read-only.
+        directory.chmod(0o755)
         docker = [
             "docker",
             "run",
