@@ -1,2 +1,2 @@
 # Runtime dependencies; development tools belong outside the image context.
-geoip2>=4,<5
+geoip2>=5,<6
