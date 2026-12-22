@@ -147,17 +147,36 @@ Select optional overlays using one `COMPOSE_FILE` assignment in `.env`:
 | --- | --- |
 | Published images | `compose.yml` |
 | Local build | `compose.yml:compose.dev.yml` |
-| External automation labels | `compose.yml:compose.automation.yml` |
-| Local build with labels | `compose.yml:compose.dev.yml:compose.automation.yml` |
+| External automation labels | `compose.yml:compose.local.yml` |
+| Local build with labels | `compose.yml:compose.dev.yml:compose.local.yml` |
 
 On Windows, use semicolons as the separator. Explicit `-f` options override this
 selection. After editing `.env`, use `docker compose config --quiet` to validate
 and `docker compose up -d` to apply changes (add `--build` for local builds).
 Keep the same project name to reuse the existing database volume.
 
-The automation overlay adds Watchtower and Autoheal labels to both services.
+For host-specific settings, copy
+[`compose.local.yml.example`](compose.local.yml.example) to `compose.local.yml`:
+
+```bash
+cp compose.local.yml.example compose.local.yml
+```
+
+Keep an existing local file instead of overwriting it. Add your overrides there
+and append `:compose.local.yml` as the last entry in `.env`, for example:
+
+```dotenv
+COMPOSE_FILE=compose.yml:compose.local.yml
+```
+
+`compose.local.yml` is ignored by Git and must be backed up separately. It is
+loaded only when selected in `COMPOSE_FILE` or with `-f`. Validate changes with
+`docker compose config --quiet` before applying them with `docker compose up -d`.
+
+The local example adds Watchtower and Autoheal labels to both services.
 It requires your existing external controllers; it does not start them.
-`PW_WATCHTOWER_ENABLE` and `PW_AUTOHEAL_ENABLE` independently control the labels.
+Remove individual labels or set them to `"false"` in your local file to exclude
+a service from the corresponding controller.
 A Docker healthcheck alone does not restart unhealthy containers.
 See [Compose configuration](docs/configuration.md#compose-settings) for tuning.
 

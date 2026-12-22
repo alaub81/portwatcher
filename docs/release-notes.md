@@ -2,8 +2,11 @@ When upgrading from a checkout using the previous repository layout:
 
 - Compose uses `compose.yml` plus the optional `compose.dev.yml` build overlay.
   Replace `-f compose.dev.yml` with `-f compose.yml -f compose.dev.yml`, or set
-  `COMPOSE_FILE=compose.yml:compose.dev.yml` in `.env`. The optional
-  `compose.automation.yml` adds external Watchtower/Autoheal labels.
+  `COMPOSE_FILE=compose.yml:compose.dev.yml` in `.env`. Copy `compose.local.yml.example` to the ignored `compose.local.yml` and append
+  it last in `COMPOSE_FILE` for external Watchtower/Autoheal labels and personal
+  overrides. If you used `compose.automation.yml`, replace that entry with
+  `compose.local.yml`; edit labels directly in the local file instead of using
+  `PW_WATCHTOWER_ENABLE` / `PW_AUTOHEAL_ENABLE`.
   Update explicit `-f` arguments, scripts and service units. Keep the existing
   checkout directory/Compose project name to preserve `geoip-db`.
 - Keep existing env files and credentials; do not overwrite them with examples.

@@ -36,9 +36,9 @@ def compose_parity():
     """Resolve templates with dummy credentials, never the operator's env files."""
     with tempfile.TemporaryDirectory(prefix="portwatcher-compose-") as temporary:
         directory = Path(temporary)
-        for name in ("compose.yml", "compose.dev.yml", "compose.automation.yml"):
+        for name in ("compose.yml", "compose.dev.yml"):
             shutil.copyfile(ROOT / name, directory / name)
-        for name in (".env", "portwatcher.env", "geoipupdate.env"):
+        for name in (".env", "portwatcher.env", "geoipupdate.env", "compose.local.yml"):
             shutil.copyfile(ROOT / (name + ".example"), directory / name)
         environment = {
             key: value
@@ -63,20 +63,21 @@ def compose_parity():
                 check=True,
                 capture_output=True,
                 text=True,
+                cwd=directory,
                 env=environment | (overrides or {}),
                 timeout=30,
             )
             return json.loads(result.stdout)
 
         for port, override in ((5555, None), (1444, None), (1417, None), (5555, "15555")):
-            for automation in (False, True):
+            for local in (False, True):
                 resolved = []
                 for development in (False, True):
                     files = ["compose.yml"]
                     if development:
                         files.append("compose.dev.yml")
-                    if automation:
-                        files.append("compose.automation.yml")
+                    if local:
+                        files.append("compose.local.yml")
                     configuration = resolve(
                         files,
                         f"PW_PORT={port}\nPW_TZ=Europe/Berlin\n",
@@ -94,9 +95,9 @@ def compose_parity():
                         assert service["healthcheck"]["start_interval"] == "5s"
                         assert service["logging"]["options"] == {"max-size": "10m", "max-file": "3"}
                         labels = service.get("labels", {})
-                        assert labels.get("autoheal") == ("true" if automation else None)
+                        assert labels.get("autoheal") == ("true" if local else None)
                         assert labels.get("com.centurylinklabs.watchtower.enable") == (
-                            "true" if automation else None
+                            "true" if local else None
                         )
                     assert app["healthcheck"]["start_period"] == "1m0s"
                     app.pop("image")
@@ -105,12 +106,13 @@ def compose_parity():
                     resolved.append(configuration)
                 if resolved[0] != resolved[1]:
                     raise RuntimeError("Published and development Compose runtime settings differ")
+        local_file = directory / "compose.local.yml"
+        local_file.write_text(local_file.read_text().replace('"true"', '"false"'))
         configuration = resolve(
-            ["compose.yml", "compose.automation.yml"],
+            ["compose.yml", "compose.local.yml"],
             "PW_HEALTH_INTERVAL=10m\nPW_HEALTH_START_INTERVAL=2s\n"
             "PW_HEALTH_START_PERIOD=90s\nPW_GEOIP_HEALTH_START_PERIOD=45s\n"
-            "PW_LOG_MAX_SIZE=2m\nPW_LOG_MAX_FILE=2\n"
-            "PW_WATCHTOWER_ENABLE=false\nPW_AUTOHEAL_ENABLE=false\n",
+            "PW_LOG_MAX_SIZE=2m\nPW_LOG_MAX_FILE=2\n",
         )
         for service in configuration["services"].values():
             assert service["healthcheck"]["interval"] == "10m0s"
@@ -120,6 +122,13 @@ def compose_parity():
         services = configuration["services"]
         assert services["portwatcher"]["healthcheck"]["start_period"] == "1m30s"
         assert services["geoipupdate"]["healthcheck"]["start_period"] == "45s"
+        local_file.write_text("services:\n  portwatcher:\n    healthcheck:\n      interval: 17m\n")
+        configuration = resolve(
+            ["compose.yml", "compose.dev.yml", "compose.local.yml"],
+            "PW_HEALTH_INTERVAL=10m\n",
+        )
+        assert configuration["services"]["portwatcher"]["healthcheck"]["interval"] == "17m0s"
+        assert configuration["services"]["geoipupdate"]["healthcheck"]["interval"] == "10m0s"
     print(
         "PASS Compose overlays, runtime parity, tuning, custom ports and shell override", flush=True
     )

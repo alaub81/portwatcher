@@ -1,0 +1,16 @@
+# Copy to compose.local.yml and append it LAST to COMPOSE_FILE in .env.
+# The local copy is ignored by Git; keep your own backup.
+# These labels are used by existing Autoheal and Watchtower services on the host.
+services:
+  geoipupdate:
+    labels:
+      autoheal: "true"
+      com.centurylinklabs.watchtower.enable: "true"
+
+  portwatcher:
+    # Add other host-specific settings here, for example:
+    # healthcheck:
+    #   interval: 10m
+    labels:
+      autoheal: "true"
+      com.centurylinklabs.watchtower.enable: "true"

@@ -23,7 +23,8 @@ external linters. See [Development and checks](development.md) for setup and
 ## Configuration and operation
 
 `compose.yml` runs published images. `compose.dev.yml` is a local-build overlay
-on that base. `compose.automation.yml` optionally adds labels for external
+on that base. The ignored `compose.local.yml`, copied from
+`compose.local.yml.example`, optionally adds labels for external
 Watchtower/Autoheal services. Select files with `COMPOSE_FILE` in `.env` or explicit
 `-f` arguments. All combinations retain the same `geoip-db` volume and service names.
 See [Compose settings](configuration.md#compose-settings) for resource tuning.

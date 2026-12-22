@@ -100,7 +100,7 @@ Native Linux runners are preferred; Docker Desktop/QEMU execution is acceptable
 for smoke validation but does not measure native target performance.
 
 The Compose check resolves copied templates using dummy examples in a temporary
-directory. It verifies base/build/automation overlay combinations selected through `.env`,
+directory. It verifies base/build/local overlay combinations selected through `.env`,
 equivalent runtime settings, tuning overrides, existing custom ports and a
 shell port override. It never starts the Compose stack or reads operator env files.
 

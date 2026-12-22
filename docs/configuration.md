@@ -21,13 +21,21 @@ application container. Keep application settings in `portwatcher.env`;
 | `PW_GEOIP_HEALTH_START_PERIOD` | `30s` | GeoIP startup grace period. |
 | `PW_LOG_MAX_SIZE` | `10m` | Per-file Docker json-file rotation size for both services. |
 | `PW_LOG_MAX_FILE` | `3` | Maximum retained log files per service; positive integer as a string. |
-| `PW_WATCHTOWER_ENABLE` | `true` | Watchtower label, only with `compose.automation.yml`. |
-| `PW_AUTOHEAL_ENABLE` | `true` | Autoheal label, only with `compose.automation.yml`. |
 
-Use `compose.yml:compose.dev.yml` for a local build and append
-`:compose.automation.yml` for external automation labels. The automation overlay
-starts no controllers. Set its label values to `true` or `false`. The base stack
-has no automation labels. Do not select `compose.dev.yml` alone.
+Use `compose.yml:compose.dev.yml` for a local build. The base stack has no
+automation labels. Do not select `compose.dev.yml` alone.
+
+For host-specific overrides, copy `compose.local.yml.example` to
+`compose.local.yml` without overwriting an existing local file. Append
+`:compose.local.yml` last in `COMPOSE_FILE`, after the build overlay if used. For example:
+`COMPOSE_FILE=compose.yml:compose.local.yml`.
+The local file is ignored by Git; back it up separately. It is not loaded
+automatically. The example adds `autoheal: "true"` and
+`com.centurylinklabs.watchtower.enable: "true"` to both services for existing
+external controllers; it starts no controllers. Edit or remove individual labels
+in your local file to change participation. Use `docker compose config --quiet`
+to validate the merged stack.
+
 Healthcheck timeouts remain five seconds with three retries. Longer intervals
 reduce probe overhead but delay unhealthy detection. Log rotation bounds retained
 logs while continuing to write incoming log messages to disk.

@@ -1,4 +1,5 @@
 .env
+/compose.local.yml
 .archive
 geoipupdate.env
 portwatcher.env
