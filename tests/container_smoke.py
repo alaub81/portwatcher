@@ -94,18 +94,18 @@ with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3) as cli
     assert banner == b"portwatcher-smoke", banner
 """
 RIGHTS = """
-import importlib.metadata, os
+import errno, importlib.metadata, os
 from pathlib import Path
 assert os.getuid() == 10001 and os.getgid() == 10001, (os.getuid(), os.getgid())
-assert os.statvfs("/").f_flag & os.ST_RDONLY, "Root filesystem is not read-only"
 assert importlib.metadata.version("geoip2").startswith("4."), "Unexpected GeoIP version"
 status = Path("/proc/self/status").read_text()
 assert "CapEff:\\t0000000000000000" in status, status
 assert "NoNewPrivs:\\t1" in status, status
 try:
     Path("/app/smoke-write").write_text("must fail")
-except OSError:
-    pass
+except OSError as error:
+    # Check actual write denial; QEMU may omit ST_RDONLY from statvfs flags.
+    assert error.errno == errno.EROFS, f"Expected a read-only filesystem: {error}"
 else:
     raise AssertionError("Application directory is writable")
 scratch = Path("/tmp/smoke-write")
