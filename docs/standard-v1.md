@@ -59,15 +59,16 @@ Remove obsolete `RUN_GEOIPUPDATE` and `GEOIPUPDATE_*` settings from
 
 ## Implementation and rollout status
 
-Steps 1 through 5 are implemented locally. Static checks, offline behavior tests,
+Steps 1 through 5 are implemented and deployed on `main`. Static checks, offline behavior tests,
 Compose parity and per-platform container smoke tests are available. CI uses
 these entry points, change planning, `CI required` and the CRITICAL-only Trivy
 gate with complete reports; separate Security jobs provide recurring image and
 secret-history scans. See [CI and security](security-scans.md).
 Release automation adds exact-commit CI approval, checked digest publication/reuse,
 latest-stable package refresh and release notes; see [Releases](releases.md).
-A disposable local registry exercised publication and digest reuse for both
-release architectures; it did not publish production images or a GitHub release.
+A disposable local registry exercised publication and digest reuse. Production
+publication, both platform digests, Release Notes and a full package refresh were
+subsequently verified for [v1.0.3](release-verification-v1.0.3.md).
 
 [Dependency updates](dependencies.md) describes Renovate ownership, security-only
 Dependabot PRs, native asset checksums and the narrowly scoped development-tool
@@ -77,14 +78,12 @@ The documentation retains TCP/TLS listener operation, SMTP/ntfy notifications,
 payload controls, ignore/cooldown behavior, local GeoIP and online fallback,
 healthchecks, deployment, upgrades and troubleshooting.
 
-The migration is not yet a deployed v1-conformant state: files must reach `main`,
-and the hosted CI/dependency/release paths need their first real verification.
-Renovate repository access, existing Actions permissions, secret/push protection,
-private reporting, dependency graph, Dependabot alerts/security updates and
-sponsorship display were checked in the
-GitHub UI. See the [GitHub configuration record](github-settings.md) for precise
-observations and activation tasks. Current scan findings and the existing remote
-Trivy configuration error must be reassessed after workflow rollout.
+Full v1 acceptance still needs the separate current ordinary/docs PR-path and
+standalone Security-run checks, legacy Code Scanning status review and alert
+assessment. Renovate has created its Dependency Dashboard and update PRs; app
+access, Actions permissions, secret/push protection, private reporting, dependency
+graph, Dependabot alerts/security updates and the visible funding destination
+were checked. See the [GitHub configuration record](github-settings.md).
 
 Branch protection, mandatory GitHub checks, PR requirements and force-push/delete
 restrictions remain deferred by the shared standard. Workflow-level checks and

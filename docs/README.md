@@ -10,3 +10,4 @@
 - [Migration notes](release-notes.md): compatibility notes included in new releases.
 - [Repository profile](standard-v1.md): scope, migration and intentional deferrals.
 - [GitHub configuration](github-settings.md): inspected external settings and rollout checks.
+- [v1.0.3 verification](release-verification-v1.0.3.md): production publication, multiarch digests, Notes and refresh evidence.

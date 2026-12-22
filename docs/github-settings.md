@@ -1,7 +1,7 @@
 # GitHub configuration and rollout
 
 The repository is `alaub81/portwatcher`, public, with default branch `main`.
-This document separates settings observed on GitHub from files prepared locally.
+This document records observed GitHub settings and deployed workflow evidence.
 Local code cannot establish an installed app's access or prove a successful
 workflow publication. Branch protection, required reviews/checks, PR requirements
 and force-push/delete restrictions remain deferred by the shared standard.
@@ -20,40 +20,37 @@ the GitHub connector does not expose administrative setting writes.
 | Dependency graph | Enabled; saved state verified after page reload |
 | Dependabot alerts/security updates | Both enabled; persisted state verified after a complete page reload |
 | Secret scanning and push protection | Already enabled; retained |
-| Existing Code Scanning | Trivy configured; GitHub reports an existing configuration error pending migrated CI rollout |
+| Existing Code Scanning | New CI/release SARIF uploads succeeded; a legacy Trivy configuration error was observed separately and still needs review |
 | Renovate App selection | Existing installation verified with this repository explicitly selected; no access expansion |
 | Actions permissions | Read-only contents/packages default; workflow PR creation/approval disabled; external actions allowed; existing first-time-contributor workflow approval retained |
-| Funding | Sponsorships enabled and verified after reload; `.github/FUNDING.yml` targets Buy Me a Coffee `alaub81`; button destination pending default-branch file rollout |
+| Funding | Sponsorships enabled; visible sponsor entry and Buy Me a Coffee `alaub81` destination verified after rollout |
 
 Dependency graph, private reporting, Dependabot alerts and Dependabot security
 updates are enabled in [Advanced Security](https://github.com/alaub81/portwatcher/settings/security_analysis).
 The final Dependabot activation was verified after the page finished reloading:
-both switches remained on. Grouped security updates remain disabled; the local
-Dependabot configuration owns the intended security-PR policy after rollout.
+both switches remained on. Grouped security updates remain disabled; the deployed
+Dependabot configuration owns the intended security-PR policy.
 
 ## Default-branch activation
 
-The new repository files must reach `main` before GitHub can use their final
-configuration: `renovate.json`, security-only `dependabot.yml`, `FUNDING.yml`,
-private-reporting links and the migrated workflows. Until then, old workflows,
-existing regular Dependabot PRs and absent funding UI are not evidence that the
-local changes have been deployed. Do not copy only one native-tool manifest change
-without its parser, extraction tests and installer updates.
+The migration files are deployed on `main`. The [push CI](https://github.com/alaub81/portwatcher/actions/runs/50997745521)
+passed with both architectures, scan artifacts and SARIF uploads. The
+[Dependency Dashboard](https://github.com/alaub81/portwatcher/issues/16), bot update
+PRs and visible funding entry confirm activation. Native GitHub auto-merge is not
+needed for the configured Renovate-owned merge path.
 
-After rollout, verify the Renovate Dependency Dashboard, first dependency PR,
-`CI required` on a real ordinary/docs PR, architecture jobs, full scan artifacts,
-private vulnerability-report entry, sponsor destination and the initial release
-on an exact-commit-approved new tag. Native GitHub auto-merge need not be enabled
-for the documented Renovate-owned merge path.
+Production release and refresh checks are recorded in the [v1.0.3 verification](release-verification-v1.0.3.md).
+Separate ordinary/docs PR-path checks, the standalone Security run, old bot PR
+review and the legacy Code Scanning configuration remain audit follow-up work.
 
 ## Registry and workflow permissions
 
-Public GHCR reads for Portwatcher/GeoIP updater and local Docker builds/scans were
-exercised during this migration. Writing GHCR or creating a GitHub release was
-not exercised against production. The release workflow logs in with job-scoped
-`GITHUB_TOKEN` package permission; its successful first real publication must be
-verified on GitHub. The local release integration test uses a disposable loopback
-registry only.
+Public GHCR reads, authenticated GHCR publication with job-scoped `GITHUB_TOKEN`,
+GitHub Release creation and package refresh were verified in production for
+`v1.0.3`. Both platform digests and all four aliases matched checked publication
+receipts. See the [verification record](release-verification-v1.0.3.md) for run
+links and initial/refreshed digests. No personal token or expanded repository
+Actions permissions were needed.
 
 Prefer read-only default Actions repository permissions; individual release and
 SARIF jobs request only their necessary writes. Do not enable workflow PR approval
