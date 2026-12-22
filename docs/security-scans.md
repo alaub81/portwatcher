@@ -37,6 +37,11 @@ and give write permission only to jobs that upload Code Scanning results.
 
 ## Vulnerability policy
 
+The [HIGH assessment from 2026-12-22](security-high-assessment-2026-12-22.md)
+records the published-image findings, available fixes, runtime exposure and
+temporary retention reasons. It is an assessment snapshot, not an approved
+exception list.
+
 `tools/scan-images.sh` is the shared entry point. Install the pinned scanner first:
 
 ```bash
