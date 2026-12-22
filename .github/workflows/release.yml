@@ -94,6 +94,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m tools.release_guard
+      - name: Enable the OCI-capable local image store
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
         with:
           platforms: arm64
@@ -116,7 +121,7 @@ jobs:
           context: ${{ steps.prepare.outputs.context }}
           file: ${{ steps.prepare.outputs.dockerfile }}
           platforms: linux/amd64
-          load: true
+          outputs: type=docker,oci-mediatypes=true
           pull: true
           no-cache: true
           provenance: false
@@ -133,7 +138,7 @@ jobs:
           context: ${{ steps.prepare.outputs.context }}
           file: ${{ steps.prepare.outputs.dockerfile }}
           platforms: linux/arm64
-          load: true
+          outputs: type=docker,oci-mediatypes=true
           pull: true
           no-cache: true
           provenance: false

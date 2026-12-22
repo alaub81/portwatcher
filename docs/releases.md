@@ -21,6 +21,12 @@ images together on an amd64 runner and uses QEMU for arm64 execution, preserving
 the test-to-publication identity without moving untrusted archives between jobs.
 This permitted emulation profile is functional validation, not a native performance
 claim. It complements rather than replaces the exact-commit native CI checks.
+The release runner explicitly enables Docker's containerd image store and loads
+OCI platform manifests. This preserves the checked manifest digests and supports
+the annotated OCI index used for release identity; the classic Docker image store
+cannot provide that publication profile. Smoke tests require an actual write to
+the application directory to fail with `EROFS`, avoiding unreliable emulated
+`statvfs` flags while retaining the read-only filesystem requirement.
 
 ## Exact-commit CI approval
 
