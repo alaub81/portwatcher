@@ -16,13 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
-def docker(*args, capture=True, timeout=120):
+def docker(*args, capture=True, timeout=120, stdin=None):
     try:
         return subprocess.run(
             ["docker", *args],
             cwd=ROOT,
             check=True,
             text=True,
+            input=stdin,
             capture_output=capture,
             timeout=timeout,
         ).stdout
@@ -94,10 +95,9 @@ with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3) as cli
     assert banner == b"portwatcher-smoke", banner
 """
 RIGHTS = """
-import errno, importlib.metadata, os
+import errno, os
 from pathlib import Path
 assert os.getuid() == 10001 and os.getgid() == 10001, (os.getuid(), os.getgid())
-assert importlib.metadata.version("geoip2").startswith("4."), "Unexpected GeoIP version"
 status = Path("/proc/self/status").read_text()
 assert "CapEff:\\t0000000000000000" in status, status
 assert "NoNewPrivs:\\t1" in status, status
@@ -179,6 +179,40 @@ def smoke(image, platform):
             target = "127.0.0.1" if host == "0.0.0.0" else host
             docker("exec", name, "python3", "-c", CLIENT, target, str(port))
             docker("exec", name, "python3", "-c", RIGHTS)
+            if (host, port) == ("0.0.0.0", 5555):
+                # Let pip validate the image's declared constraints without installing
+                # packages or accessing an index; do not freeze a dependency's major here.
+                docker(
+                    "exec",
+                    name,
+                    "python3",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--dry-run",
+                    "--no-index",
+                    "--no-deps",
+                    "--no-cache-dir",
+                    "--disable-pip-version-check",
+                    "-r",
+                    "/app/requirements.txt",
+                )
+                docker("exec", name, "python3", "-m", "pip", "check")
+                result = docker(
+                    "exec",
+                    "-i",
+                    name,
+                    "python3",
+                    "-c",
+                    (ROOT / "tests/geoip_database_check.py").read_text(),
+                    "/app/portwatcher.py",
+                    "-",
+                    stdin=(ROOT / "tests/fixtures/maxmind/databases.json").read_text(),
+                )
+                print(result.strip(), flush=True)
+                print(
+                    f"PASS {platform}: declared dependencies and real City/ASN lookups", flush=True
+                )
             docker("exec", name, "/bin/sh", "/app/healthcheck.sh")
             failed_health = subprocess.run(
                 [

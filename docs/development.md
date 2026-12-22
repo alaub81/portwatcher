@@ -86,6 +86,16 @@ status, a TCP request/banner exchange, working packaged GeoIP dependency,
 UID/GID 10001, zero effective capabilities, no privilege escalation, an
 unwritable application directory and writable temporary storage. The Docker
 engine must support IPv6 loopback in its network-isolated containers.
+
+The packaged dependency check uses pip's offline, no-install dry run against the
+image's own `/app/requirements.txt`, plus `pip check`; it does not hardcode a GeoIP2
+major version. The real database probe uses the installed library through the
+application's reader functions with the [MaxMind test fixtures](../tests/fixtures/maxmind/README.md).
+It covers IPv4/IPv6 City and ASN fields, missing records/fields, reader caching,
+mtime-based database reload and missing/corrupt-database isolation. It runs once
+per image under the same network and filesystem restrictions as the listener
+checks. Probe code and fixture data are supplied only to temporary test containers;
+the databases are decoded into their writable temporary storage.
 Native Linux runners are preferred; Docker Desktop/QEMU execution is acceptable
 for smoke validation but does not measure native target performance.
 
