@@ -45,7 +45,7 @@ def main():
                 "host",
                 "--env",
                 f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}",
-                "registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a",
+                "registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e",
             )
             repository = address + "/" + name
             for attempt in range(30):
