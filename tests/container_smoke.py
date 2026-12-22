@@ -17,14 +17,18 @@ PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
 def docker(*args, capture=True, timeout=120):
-    return subprocess.run(
-        ["docker", *args],
-        cwd=ROOT,
-        check=True,
-        text=True,
-        capture_output=capture,
-        timeout=timeout,
-    ).stdout
+    try:
+        return subprocess.run(
+            ["docker", *args],
+            cwd=ROOT,
+            check=True,
+            text=True,
+            capture_output=capture,
+            timeout=timeout,
+        ).stdout
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr or error.stdout or str(error)
+        raise RuntimeError(f"Docker {args[0]} failed: {detail.strip()}") from error
 
 
 def compose_parity():
@@ -92,12 +96,12 @@ with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3) as cli
 RIGHTS = """
 import importlib.metadata, os
 from pathlib import Path
-assert os.getuid() == 10001 and os.getgid() == 10001
-assert os.statvfs("/").f_flag & os.ST_RDONLY
-assert importlib.metadata.version("geoip2").startswith("4.")
+assert os.getuid() == 10001 and os.getgid() == 10001, (os.getuid(), os.getgid())
+assert os.statvfs("/").f_flag & os.ST_RDONLY, "Root filesystem is not read-only"
+assert importlib.metadata.version("geoip2").startswith("4."), "Unexpected GeoIP version"
 status = Path("/proc/self/status").read_text()
-assert "CapEff:\\t0000000000000000" in status
-assert "NoNewPrivs:\\t1" in status
+assert "CapEff:\\t0000000000000000" in status, status
+assert "NoNewPrivs:\\t1" in status, status
 try:
     Path("/app/smoke-write").write_text("must fail")
 except OSError:
